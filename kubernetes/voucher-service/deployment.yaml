@@ -1,0 +1,64 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: voucher-service-deployment
+  labels:
+    app: voucher-service
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: voucher-service
+  template:
+    metadata:
+      labels:
+        app: voucher-service
+    spec:
+      containers:
+      - name: voucher-service
+        image: voucher-service:latest
+        ports:
+        - containerPort: 8000
+        env:
+        - name: APP_ENV
+          value: "production"
+        - name: APP_KEY
+          value: "base64:LZx/xzQhJkF9oUHjXqN8vR2pE7sT6gY4cA1bW3dZ5eI="
+        - name: DB_HOST
+          value: "mysql-service"
+        - name: DB_DATABASE
+          value: "loyalty_platform"
+        - name: DB_USERNAME
+          value: "loyalty_user"
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: db-secret
+              key: password
+        - name: REDIS_HOST
+          value: "redis-service"
+        - name: SERVICES_LOYALTY_SERVICE_URL
+          value: "http://loyalty-service:8000"
+        - name: SERVICES_NOTIFICATION_SERVICE_URL
+          value: "http://notification-service:8000"
+        - name: SERVICES_ANALYTICS_SERVICE_URL
+          value: "http://analytics-service:8000"
+        - name: SERVICES_MESSAGE_BROKER_TYPE
+          value: "kafka"
+        - name: KAFKA_HOST
+          value: "kafka-service"
+        - name: KAFKA_PORT
+          value: "9092"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: voucher-service
+spec:
+  selector:
+    app: voucher-service
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 8000
+  type: LoadBalancer

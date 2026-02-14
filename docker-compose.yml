@@ -1,0 +1,240 @@
+version: '3.8'
+
+services:
+  # Kafka Zookeeper
+  zookeeper:
+    image: confluentinc/cp-zookeeper:latest
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    networks:
+      - loyalty_network
+
+  # Kafka Server
+  kafka:
+    image: confluentinc/cp-kafka:latest
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    networks:
+      - loyalty_network
+
+  # MySQL Database
+  mysql:
+    image: mysql:8.0
+    container_name: loyalty_mysql
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpassword
+      MYSQL_DATABASE: loyalty_platform
+      MYSQL_USER: loyalty_user
+      MYSQL_PASSWORD: password
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./infrastructure/mysql/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - loyalty_network
+
+  # Redis for caching and queues
+  redis:
+    image: redis:7-alpine
+    container_name: loyalty_redis
+    restart: always
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - loyalty_network
+
+  # User Service
+  user-service:
+    build:
+      context: ./user-service
+      dockerfile: Dockerfile
+    container_name: user_service
+    restart: always
+    environment:
+      - APP_ENV=production
+      - APP_KEY=base64:LZx/xzQhJkF9oUHjXqN8vR2pE7sT6gY4cA1bW3dZ5eI=
+      - DB_CONNECTION=mysql
+      - DB_HOST=mysql
+      - DB_PORT=3306
+      - DB_DATABASE=loyalty_platform
+      - DB_USERNAME=loyalty_user
+      - DB_PASSWORD=password
+      - REDIS_HOST=redis
+      - REDIS_PASSWORD=null
+      - REDIS_PORT=6379
+      - SERVICES_LOYALTY_SERVICE_URL=http://loyalty-service:8000
+      - SERVICES_MESSAGE_BROKER_TYPE=kafka
+      - KAFKA_HOST=kafka
+      - KAFKA_PORT=9092
+    ports:
+      - "8001:8000"
+    depends_on:
+      - mysql
+      - redis
+      - kafka
+    networks:
+      - loyalty_network
+
+  # Voucher Service
+  voucher-service:
+    build:
+      context: ./voucher-service
+      dockerfile: Dockerfile
+    container_name: voucher_service
+    restart: always
+    environment:
+      - APP_ENV=production
+      - APP_KEY=base64:LZx/xzQhJkF9oUHjXqN8vR2pE7sT6gY4cA1bW3dZ5eI=
+      - DB_CONNECTION=mysql
+      - DB_HOST=mysql
+      - DB_PORT=3306
+      - DB_DATABASE=loyalty_platform
+      - DB_USERNAME=loyalty_user
+      - DB_PASSWORD=password
+      - REDIS_HOST=redis
+      - REDIS_PASSWORD=null
+      - REDIS_PORT=6379
+      - SERVICES_LOYALTY_SERVICE_URL=http://loyalty-service:8000
+      - SERVICES_NOTIFICATION_SERVICE_URL=http://notification-service:8000
+      - SERVICES_ANALYTICS_SERVICE_URL=http://analytics-service:8000
+      - SERVICES_MESSAGE_BROKER_TYPE=kafka
+      - KAFKA_HOST=kafka
+      - KAFKA_PORT=9092
+    ports:
+      - "8002:8000"
+    depends_on:
+      - mysql
+      - redis
+      - kafka
+    networks:
+      - loyalty_network
+
+  # Loyalty Service
+  loyalty-service:
+    build:
+      context: ./loyalty-service
+      dockerfile: Dockerfile
+    container_name: loyalty_service
+    restart: always
+    environment:
+      - APP_ENV=production
+      - APP_KEY=base64:LZx/xzQhJkF9oUHjXqN8vR2pE7sT6gY4cA1bW3dZ5eI=
+      - DB_CONNECTION=mysql
+      - DB_HOST=mysql
+      - DB_PORT=3306
+      - DB_DATABASE=loyalty_platform
+      - DB_USERNAME=loyalty_user
+      - DB_PASSWORD=password
+      - REDIS_HOST=redis
+      - REDIS_PASSWORD=null
+      - REDIS_PORT=6379
+      - SERVICES_NOTIFICATION_SERVICE_URL=http://notification-service:8000
+      - SERVICES_MESSAGE_BROKER_TYPE=kafka
+      - KAFKA_HOST=kafka
+      - KAFKA_PORT=9092
+    ports:
+      - "8003:8000"
+    depends_on:
+      - mysql
+      - redis
+      - kafka
+    networks:
+      - loyalty_network
+
+  # Notification Service
+  notification-service:
+    build:
+      context: ./notification-service
+      dockerfile: Dockerfile
+    container_name: notification_service
+    restart: always
+    environment:
+      - APP_ENV=production
+      - APP_KEY=base64:LZx/xzQhJkF9oUHjXqN8vR2pE7sT6gY4cA1bW3dZ5eI=
+      - DB_CONNECTION=mysql
+      - DB_HOST=mysql
+      - DB_PORT=3306
+      - DB_DATABASE=loyalty_platform
+      - DB_USERNAME=loyalty_user
+      - DB_PASSWORD=password
+      - REDIS_HOST=redis
+      - REDIS_PASSWORD=null
+      - REDIS_PORT=6379
+    ports:
+      - "8004:8000"
+    depends_on:
+      - mysql
+      - redis
+    networks:
+      - loyalty_network
+
+  # Analytics Service (for demonstration)
+  analytics-service:
+    image: nginx:alpine
+    container_name: analytics_service
+    restart: always
+    ports:
+      - "8005:80"
+    networks:
+      - loyalty_network
+
+  # Prometheus
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    restart: always
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./infrastructure/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+    networks:
+      - loyalty_network
+
+  # Grafana
+  grafana:
+    image: grafana/grafana-enterprise
+    container_name: grafana
+    restart: always
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./infrastructure/monitoring/dashboards:/etc/grafana/provisioning/dashboards
+      - ./infrastructure/monitoring/datasources:/etc/grafana/provisioning/datasources
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    depends_on:
+      - prometheus
+    networks:
+      - loyalty_network
+
+volumes:
+  mysql_data:
+  redis_data:
+  prometheus_data:
+  grafana_data:
+
+networks:
+  loyalty_network:
+    driver: bridge
